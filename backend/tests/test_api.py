@@ -106,3 +106,20 @@ def test_historia_zmian(klient, adres_treningu):
 
     assert klient.get("/treningi/abc/history").status_code == 400
     assert klient.get(f"{BRAK_TRENINGU}/history").status_code == 404
+
+
+def test_metryki_prometheus(klient):
+    odpowiedz = klient.get("/metrics")
+    assert odpowiedz.status_code == 200
+    assert "dziennik_alerty_total" in odpowiedz.text
+
+
+def test_alerty_progowe(klient):
+    dane = {"data": "2026-11-22", "nazwa": "Trening do alertu", "autor": "TesterAlertow"}
+    for _ in range(3):
+        assert klient.post("/treningi", json=dane).status_code == 201
+
+    odpowiedz = klient.get("/alerty")
+    assert odpowiedz.status_code == 200
+    alerty = odpowiedz.json()
+    assert any(alert["autor"] == "TesterAlertow" and alert["liczba_operacji"] >= 3 for alert in alerty)

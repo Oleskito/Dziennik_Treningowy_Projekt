@@ -18,6 +18,17 @@ services:
     networks:
       - dziennik
 
+  redis:
+    image: redis:7-alpine
+    restart: always
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - dziennik
+
   backend:
     build: ./backend
     restart: always
@@ -26,10 +37,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-uzytkownik}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-haslo}
       POSTGRES_DB: ${POSTGRES_DB:-baza}
-    ports:
-      - "8000:8000"
+      REDIS_HOST: ${REDIS_HOST:-redis}
     depends_on:
       baza:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -40,16 +52,60 @@ services:
     networks:
       - dziennik
 
+  nginx:
+    image: nginx:alpine
+    restart: always
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - dziennik
+
   frontend:
     build: ./frontend
     restart: always
     environment:
-      BACKEND_URL: ${BACKEND_URL:-http://backend:8000}
+      BACKEND_URL: ${BACKEND_URL:-http://nginx:8000}
     ports:
       - "8501:8501"
     depends_on:
       backend:
         condition: service_healthy
+      nginx:
+        condition: service_started
+    networks:
+      - dziennik
+
+  prometheus:
+    image: prom/prometheus:latest
+    restart: always
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - dziennik
+
+  grafana:
+    image: grafana/grafana:latest
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
     networks:
       - dziennik
 

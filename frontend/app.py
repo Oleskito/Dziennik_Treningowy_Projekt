@@ -156,19 +156,51 @@ def pokaz_historie():
             ])
 
 
+def pokaz_alerty():
+    st.title("🚨 Alerty (detekcja anomalii)")
+    st.info(
+        "Reguła progowa: jeśli ten sam autor wykona co najmniej 3 operacje (dodanie, edycja, usunięcie) "
+        "w ciągu 60 sekund, backend zapisuje alert w bazie."
+    )
+    if st.button("Odśwież alerty"):
+        st.rerun()
+
+    alerty = wywolaj_api("GET", "/alerty")
+    if alerty is None:
+        return
+    if not alerty:
+        st.success("Brak wykrytych alertów.")
+        return
+
+    st.table([
+        {
+            "ID": alert["id"],
+            "Autor": alert["autor"],
+            "Typ": alert["typ"],
+            "Liczba operacji (60s)": alert["liczba_operacji"],
+            "Opis": alert["opis"],
+            "Czas": alert["utworzono_o"].replace("T", " ", 1),
+        }
+        for alert in alerty
+    ])
+
+
 def pokaz_status():
     st.title("🩺 Status połączenia")
     if st.button("Sprawdź stan"):
         status = wywolaj_api("GET", "/health")
+        info = wywolaj_api("GET", "/")
         if status is not None:
             st.success("Backend i baza danych działają poprawnie.")
             st.json(status)
+        if info is not None:
+            st.caption(f"Odpowiedziała instancja backendu: `{info.get('instancja', '-')}`")
 
 
 st.set_page_config(page_title="Dziennik Treningowy", page_icon="🏋️", layout="wide")
 st.sidebar.title("🏋️ Dziennik treningowy")
 ekran = st.sidebar.radio(
-    "Przejdź do", ["Treningi", "Dodaj trening", "Historia zmian", "Status połączenia"]
+    "Przejdź do", ["Treningi", "Dodaj trening", "Historia zmian", "Alerty", "Status połączenia"]
 )
 autor = st.sidebar.text_input("Autor zmian", max_chars=100)
 st.sidebar.caption("Nazwa autora jest zapisywana przy dodawaniu, edycji i archiwizacji treningu.")
@@ -183,5 +215,7 @@ elif ekran == "Dodaj trening":
     dodaj_trening(autor)
 elif ekran == "Historia zmian":
     pokaz_historie()
+elif ekran == "Alerty":
+    pokaz_alerty()
 else:
     pokaz_status()

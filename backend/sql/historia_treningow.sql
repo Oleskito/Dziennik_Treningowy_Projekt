@@ -12,3 +12,12 @@ CREATE TABLE IF NOT EXISTS historia_treningow (
 
 CREATE INDEX IF NOT EXISTS historia_treningow_trening_idx
     ON historia_treningow (trening_id, id);
+
+CREATE TABLE IF NOT EXISTS alerty (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    autor VARCHAR(100) NOT NULL,
+    typ TEXT NOT NULL,
+    opis TEXT NOT NULL,
+    liczba_operacji INTEGER NOT NULL,
+    utworzono_o TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);

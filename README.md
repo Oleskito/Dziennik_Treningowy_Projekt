@@ -4,14 +4,24 @@ Projekt z przedmiotu Metody wirtualizacji. Projekt wykonują Kacper Noweta i Ale
 
 ## Uruchomienie
 
-Do uruchomienia projektu potrzebny jest działający Docker z Docker Compose. Uruchom poniższe polecenie w katalogu repozytorium.
+Do uruchomienia projektu potrzebny jest działający Docker z Docker Compose. Uruchom poniższe polecenie w katalogu repozytorium:
 
 ```sh
 docker compose up --build -d
 ```
 
-- Frontend Streamlit działa pod adresem [localhost:8501](http://localhost:8501).
-- API FastAPI działa pod adresem [localhost:8000](http://localhost:8000). Interaktywna dokumentacja jest dostępna pod [localhost:8000/docs](http://localhost:8000/docs).
+Aby uruchomić projekt z kilkoma instancjami backendu (skalowanie), dodaj parametr `--scale`:
+
+```sh
+docker compose up --build -d --scale backend=3
+```
+
+Po uruchomieniu dostępne są następujące usługi:
+
+- **Frontend Streamlit:** [localhost:8501](http://localhost:8501)
+- **API FastAPI (przez Nginx):** [localhost:8000](http://localhost:8000) — dokumentacja Swagger pod [localhost:8000/docs](http://localhost:8000/docs)
+- **Prometheus:** [localhost:9090](http://localhost:9090)
+- **Grafana:** [localhost:3000](http://localhost:3000) (domyślne logowanie: `admin` / `admin`, gotowy dashboard *Dziennik Treningowy - Monitoring*)
 
 Compose ma domyślne ustawienia do uruchomienia lokalnego. Opcjonalny plik `.env` może je nadpisać. Wzór ustawień jest w `.env.example`.
 
@@ -21,16 +31,35 @@ Compose ma domyślne ustawienia do uruchomienia lokalnego. Opcjonalny plik `.env
 | `POSTGRES_USER` | `uzytkownik` | Użytkownik bazy |
 | `POSTGRES_PASSWORD` | `haslo` | Hasło użytkownika bazy |
 | `DB_HOST` | `baza` | Adres bazy z perspektywy backendu |
-| `BACKEND_URL` | `http://backend:8000` | Adres API z perspektywy frontendu |
+| `REDIS_HOST` | `redis` | Adres serwera Redis z perspektywy backendu |
+| `BACKEND_URL` | `http://nginx:8000` | Adres API z perspektywy frontendu |
+| `ALERT_PROG_OPERACJI` | `3` | Liczba operacji jednego autora w ciągu 60 s wywołująca alert |
+| `GRAFANA_USER` | `admin` | Nazwa użytkownika administratora w Grafanie |
+| `GRAFANA_PASSWORD` | `admin` | Hasło administratora w Grafanie |
 
 Polecenie `docker compose down` zatrzymuje i usuwa kontenery, zachowując dane w nazwanym wolumenie.
 
 ## Architektura
 
-- **Frontend** działa w osobnym obrazie Streamlit i korzysta z API. W widoku **Treningi** pokazuje szczegóły treningu z powiązanymi ćwiczeniami oraz umożliwia edycję i archiwizację. Pozostałe widoki służą do dodawania treningów, przeglądania historii i sprawdzania stanu połączenia.
-- **Backend** udostępnia API JSON i łączy się z PostgreSQL. Compose uruchamia backend po uzyskaniu gotowości przez bazę, a frontend po udanym sprawdzeniu `/health` backendu.
-- **PostgreSQL** korzysta z oficjalnego obrazu `postgres:16-alpine` i wolumenu `wolumen_bazy`. Port bazy jest dostępny dla backendu przez sieć Compose `dziennik`. Skrypt `backend/sql/create_treningi.sql` tworzy tabele i dane startowe przy pierwszym uruchomieniu wolumenu.
-- Każde ćwiczenie należy do jednego treningu, a każdy wpis historii wskazuje trening. Przy starcie backend wykonuje migrację `backend/sql/historia_treningow.sql`, która dodaje historię i obsługę archiwum także na istniejącym wolumenie.
+- **Frontend** działa w osobnym obrazie Streamlit i korzysta z API przez reverse proxy Nginx. W widoku **Treningi** pokazuje szczegóły treningu z powiązanymi ćwiczeniami oraz umożliwia edycję i archiwizację. Pozostałe widoki służą do dodawania treningów, przeglądania historii, podglądu wykrytych **Alertów** i sprawdzania stanu połączenia (wraz z ID instancji backendu, która obsłużyła zapytanie).
+- **Nginx** pełni rolę reverse proxy wystawiającego port `8000` i rozdzielającego ruch pomiędzy działające repliki backendu (przy użyciu wbudowanego DNS Dockera).
+- **Backend** (FastAPI) jest bezstanowy — cały stan utrzymują PostgreSQL i Redis. Udostępnia API JSON oraz endpoint `/metrics` dla Prometheusa. Przy starcie wykonuje migrację `backend/sql/historia_treningow.sql` z użyciem blokady doradczej PostgreSQL (`pg_advisory_xact_lock`), aby równolegle uruchamiane repliki nie kolidowały ze sobą.
+- **Redis** (`redis:7-alpine`) przechowuje cache dla zapytań `GET /treningi` i `GET /treningi/{id}` (TTL 60 s). Każda modyfikacja (`POST`, `PUT`, `DELETE`) automatycznie unieważnia odpowiednie klucze cache.
+- **PostgreSQL** (`postgres:16-alpine`) korzysta z wolumenu `wolumen_bazy`. Skrypt `backend/sql/create_treningi.sql` tworzy tabele `treningi` i `cwiczenia` wraz z danymi startowymi przy pierwszym uruchomieniu wolumenu, a `backend/sql/historia_treningow.sql` dodaje kolumnę archiwizacji oraz tabele `historia_treningow` i `alerty`.
+- **Prometheus i Grafana** zbierają co 5 s metryki z `/metrics` wszystkich działających instancji backendu (wykrywanie przez `dns_sd_configs` dla nazwy `backend`) i wizualizują je na automatycznie skonfigurowanym dashboardzie (ruch HTTP na instancję, średnia latencja API, trafienia/pudła cache Redis oraz liczba alertów).
+
+## Moduły bonusowe
+
+W projekcie zaimplementowano 4 moduły bonusowe:
+
+1. **Cache (Redis):** buforowanie list i szczegółów treningów z unieważnianiem po zmianach oraz zliczaniem trafień/pudeł (`dziennik_cache_total`).
+2. **Prometheus + Grafana:** endpoint `/metrics` na backendzie, automatyczne zbieranie metryk ze wszystkich replik oraz gotowy dashboard w Grafanie z 4 panelami.
+3. **Alerty / detekcja anomalii:** reguła progowa sprawdzająca strumień zdarzeń w `historia_treningow` — wykonanie co najmniej 3 operacji przez tego samego autora w ciągu 60 sekund zapisuje wpis w tabeli `alerty` (dostępny przez `GET /alerty` i w zakładce **Alerty** w Streamlit) oraz inkrementuje metrykę `dziennik_alerty_total`.
+4. **Skalowanie:** bezstanowy backend uruchamiany z `--scale backend=N` za serwerem Nginx. Do weryfikacji rozkładu obciążenia służy skrypt `skrypt_obciazenia.py`:
+   ```sh
+   python skrypt_obciazenia.py
+   ```
+   Skrypt wysyła równolegle 240 zapytań do `http://localhost:8000` i wypisuje liczbę obsłużonych żądań dla każdej instancji backendu.
 
 ## Historia zmian
 
@@ -44,8 +73,10 @@ Historia zawiera operację, autora, czas nadany przez bazę oraz dane przed zmia
 
 | Metoda | Ścieżka | Zastosowanie | Kody odpowiedzi |
 | --- | --- | --- | --- |
-| GET | `/` | Informacja o działaniu API | 200 |
+| GET | `/` | Informacja o działaniu API oraz ID instancji backendu | 200 |
 | GET | `/health` | Gotowość backendu i połączenia z bazą | 200, 503 |
+| GET | `/metrics` | Metryki aplikacji w formacie Prometheusa | 200 |
+| GET | `/alerty` | Lista do 50 ostatnich alertów progowych (od najnowszego) | 200 |
 | GET | `/treningi` | Lista aktywnych treningów. Parametr `archiwalne=true` zwraca treningi w archiwum | 200, 400 |
 | GET | `/treningi/{id}` | Jeden aktywny trening z listą ćwiczeń | 200, 400, 404 |
 | POST | `/treningi` | Dodanie treningu i wpisu historii | 201, 400 |
@@ -116,7 +147,7 @@ Kod `400` oznacza błędne dane, np. pustą nazwę, brak autora lub nieprawidło
 docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from testy
 ```
 
-Pytest sprawdza endpointy i błędy walidacji, powiązanie treningów z ćwiczeniami oraz historię dodania, edycji i archiwizacji. Testy korzystają z osobnej, tymczasowej bazy PostgreSQL. Po zakończeniu można posprzątać środowisko poleceniem `docker compose -f docker-compose.test.yml down`.
+Pytest sprawdza endpointy i błędy walidacji, powiązanie treningów z ćwiczeniami, historię dodania, edycji i archiwizacji, a także endpoint `/metrics` i wyzwalanie alertów progowych (`/alerty`). Testy korzystają z osobnej, tymczasowej bazy PostgreSQL. Po zakończeniu można posprzątać środowisko poleceniem `docker compose -f docker-compose.test.yml down`.
 
 ## AI
 
