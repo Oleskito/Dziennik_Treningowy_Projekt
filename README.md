@@ -151,4 +151,9 @@ Pytest sprawdza endpointy i błędy walidacji, powiązanie treningów z ćwiczen
 
 ## AI
 
-Do realizacji KM3 użyto Codex do przeglądu istniejącego projektu, implementacji historii zmian, przygotowania testów i aktualizacji dokumentacji.
+W projekcie wspomagano się narzędziami AI (m.in. Codex / Antigravity) przy bardziej złożonych zagadnieniach technicznych oraz w sytuacjach problematycznych podczas konfiguracji środowiska i debugowania. W szczególności AI wykorzystano do:
+
+KM3 (historia i testy): przeglądu istniejącego kodu, implementacji mechanizmu historii zmian i soft-delete, przygotowania automatycznych testów integracyjnych (pytest + tmpfs) oraz aktualizacji dokumentacji.
+Skalowania i synchronizacji: konfiguracji dynamicznego load balancingu w Nginx (resolver 127.0.0.11 i zmienna upstreamu), synchronizacji równoległych migracji bazy danych za pomocą blokady doradczej pg_advisory_xact_lock oraz napisania skryptu obciążeniowego (skrypt_obciazenia.py).
+Cache i monitoringu: integracji warstwy cache w Redisie (wraz z unieważnianiem kluczy i bezpiecznym fallbackiem), przygotowania metryk i wykrywania usług w Prometheusie (dns_sd_configs), dashboardów Grafany oraz implementacji reguły alertów progowych.
+Rozwiązywania problemów: diagnozowania błędów sieciowych między kontenerami w Docker Compose, problemów z walidacją i konfiguracją testów.
